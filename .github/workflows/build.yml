@@ -1,0 +1,72 @@
+name: Build libhotd0g.dylib
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          echo "SDK: $(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "SDK version: $(xcrun --sdk iphoneos --show-sdk-version)"
+          (command -v ldid && ldid --version) || echo "ldid not present (ok)"
+
+      - name: Build arm64 dylib (shim + bridge)
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+
+          xcrun --sdk iphoneos clang \
+            -dynamiclib \
+            -arch arm64 \
+            -miphoneos-version-min=15.0 \
+            -isysroot "$SDK" \
+            -fobjc-arc \
+            -O2 \
+            -install_name "@executable_path/libhotd0g.dylib" \
+            -framework Foundation \
+            -framework FileProvider \
+            -framework CoreFoundation \
+            -framework WebKit \
+            -framework UIKit \
+            -o libhotd0g.dylib \
+            src/Hotd0gShim.m \
+            src/Hotd0gBridge.m
+
+          ls -la libhotd0g.dylib
+          file libhotd0g.dylib
+
+      - name: Strip LC_CODE_SIGNATURE
+        run: |
+          set -euo pipefail
+          python3 scripts/strip_codesig.py libhotd0g.dylib
+
+      - name: Ad-hoc sign (optional)
+        run: |
+          set -euo pipefail
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -S libhotd0g.dylib && echo "ad-hoc signed"
+          else
+            echo "leave unsigned"
+          fi
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_dylib.py libhotd0g.dylib
+          shasum -a 256 libhotd0g.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libhotd0g
+          path: libhotd0g.dylib
+          retention-days: 30
