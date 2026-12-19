@@ -39,6 +39,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import re
 import zipfile
 from pathlib import Path
 
@@ -46,7 +47,15 @@ API = os.environ.get("GITHUB_API", "https://api.github.com").rstrip("/")
 UA = "hotd0g-build-pipeline/1.0"
 SKIP_DIRS = {".git", "dist", "__pycache__", ".venv", "venv", "node_modules", ".idea", ".vscode", ".codex"}
 SKIP_FILES = {".DS_Store", "Thumbs.db"}
-SKIP_SUFFIX = {".pyc", ".pyo", ".zip", ".log"}
+SKIP_SUFFIX = {".pyc", ".pyo", ".zip", ".log", ".env"}
+
+# GitHub push protection 会在 blob 里扫到令牌直接 422，先在本地拦下来
+SECRET_PATTERNS = [
+    (re.compile(rb"gh[pousr]_[A-Za-z0-9]{36,}"), "GitHub PAT"),
+    (re.compile(rb"github_pat_[A-Za-z0-9_]{50,}"), "GitHub fine-grained PAT"),
+    (re.compile(rb"AKIA[0-9A-Z]{16}"), "AWS access key"),
+    (re.compile(rb"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), "private key"),
+]
 
 
 def log(msg: str = "") -> None:
@@ -220,7 +229,12 @@ def collect_files(root: Path, excludes) -> list:
         if p.stat().st_size > 90 * 1024 * 1024:
             log("! 跳过超大文件（>90MB）：%s" % rel)
             continue
-        items.append((rel, p.read_bytes()))
+        data = p.read_bytes()
+        hit = next((name for pattern, name in SECRET_PATTERNS if pattern.search(data)), None)
+        if hit:
+            log("! 跳过含疑似密钥的文件（%s）：%s" % (hit, rel))
+            continue
+        items.append((rel, data))
     return items
 
 
