@@ -18,6 +18,7 @@
 #import <objc/message.h>
 #import <UIKit/UIKit.h>
 #import <pthread.h>
+#import <dlfcn.h>
 
 static NSString *const kHandlerName = @"hotd0g";
 
